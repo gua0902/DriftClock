@@ -1,9 +1,14 @@
 package com.antigravity.driftclock.ui
 
 import android.graphics.Bitmap
+import android.os.SystemClock
 import android.text.format.DateFormat
+import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -14,6 +19,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -57,13 +64,18 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -80,14 +92,17 @@ import com.antigravity.driftclock.ClockFormatter
 import com.antigravity.driftclock.ClockTime
 import com.antigravity.driftclock.R
 import com.antigravity.driftclock.media.MediaUiState
+import com.antigravity.driftclock.pomodoro.PomodoroUiState
+import com.antigravity.driftclock.ui.components.ArtworkSwipe
 import com.antigravity.driftclock.ui.components.DriftLimits
 import com.antigravity.driftclock.ui.components.OverlappingDigitPair
-import com.antigravity.driftclock.ui.components.featheredCircle
+import com.antigravity.driftclock.ui.components.SwipeDirection
 import com.antigravity.driftclock.ui.components.liquidDrift
 import com.antigravity.driftclock.ui.theme.ClockPalette
 import com.antigravity.driftclock.ui.theme.ClockPalettes
 import com.antigravity.driftclock.ui.theme.DriftClockTheme
 import kotlinx.coroutines.delay
+import kotlin.math.abs
 
 @Composable
 fun DriftClockScreen(
@@ -97,6 +112,12 @@ fun DriftClockScreen(
     onOpenNotificationAccess: () -> Unit,
     onNextPalette: () -> Unit,
     onTogglePlayback: () -> Unit,
+    onOpenPlayer: () -> Unit,
+    onSkipNext: () -> Unit,
+    onSkipPrevious: () -> Unit,
+    pomodoroState: PomodoroUiState,
+    onTogglePomodoro: () -> Unit,
+    onResetPomodoro: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -146,6 +167,13 @@ fun DriftClockScreen(
                 notificationAccessGranted = notificationAccessGranted,
                 onOpenNotificationAccess = onOpenNotificationAccess,
                 onTogglePlayback = onTogglePlayback,
+                onOpenPlayer = onOpenPlayer,
+                onSkipNext = onSkipNext,
+                onSkipPrevious = onSkipPrevious,
+                pomodoroState = pomodoroState,
+                onTogglePomodoro = onTogglePomodoro,
+                onResetPomodoro = onResetPomodoro,
+                onShowControls = { controlsVisible = true },
                 modifier = Modifier
                     .align(Alignment.Center)
                     .fillMaxSize()
@@ -207,6 +235,13 @@ private fun ClockFace(
     notificationAccessGranted: Boolean,
     onOpenNotificationAccess: () -> Unit,
     onTogglePlayback: () -> Unit,
+    onOpenPlayer: () -> Unit,
+    onSkipNext: () -> Unit,
+    onSkipPrevious: () -> Unit,
+    pomodoroState: PomodoroUiState,
+    onTogglePomodoro: () -> Unit,
+    onResetPomodoro: () -> Unit,
+    onShowControls: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     BoxWithConstraints(modifier = modifier, contentAlignment = Alignment.Center) {
@@ -259,14 +294,23 @@ private fun ClockFace(
                     title = mediaState.title,
                     palette = palette,
                     size = dotSize,
+                    canSkipNext = mediaState.canSkipNext,
+                    canSkipPrevious = mediaState.canSkipPrevious,
+                    onOpenPlayer = onOpenPlayer,
+                    onSkipNext = onSkipNext,
+                    onSkipPrevious = onSkipPrevious,
+                    onShowControls = onShowControls,
                 )
                 PlaybackDot(
                     mediaState = mediaState,
                     notificationAccessGranted = notificationAccessGranted,
                     palette = palette,
                     size = dotSize,
+                    pomodoroState = pomodoroState,
                     onOpenNotificationAccess = onOpenNotificationAccess,
                     onTogglePlayback = onTogglePlayback,
+                    onTogglePomodoro = onTogglePomodoro,
+                    onResetPomodoro = onResetPomodoro,
                 )
             }
             Spacer(Modifier.width(spacing))
@@ -336,41 +380,146 @@ private fun ArtworkDot(
     title: String?,
     palette: ClockPalette,
     size: Dp,
+    canSkipNext: Boolean,
+    canSkipPrevious: Boolean,
+    onOpenPlayer: () -> Unit,
+    onSkipNext: () -> Unit,
+    onSkipPrevious: () -> Unit,
+    onShowControls: () -> Unit,
 ) {
     val density = LocalDensity.current
+    val view = LocalView.current
     val description = title ?: stringResource(R.string.no_album_art)
+    val openPlayerLabel = stringResource(R.string.open_player)
+    val previousLabel = stringResource(R.string.previous_track)
+    val nextLabel = stringResource(R.string.next_track)
+    val sizePx = with(density) { size.toPx() }
+    val thresholdPx = sizePx * 0.4f
+    var dragX by remember { mutableStateOf(0f) }
+    var dragY by remember { mutableStateOf(0f) }
+    var dragging by remember { mutableStateOf(false) }
+    var armed by remember { mutableStateOf(false) }
+    var lastSkipAt by remember { mutableStateOf(0L) }
+    val canSwipe = canSkipNext || canSkipPrevious
+    val elastic by animateFloatAsState(
+        targetValue = if (dragging) (dragX * 0.16f).coerceIn(-8f, 8f) else 0f,
+        animationSpec = spring(dampingRatio = 0.58f, stiffness = 260f),
+        label = "artwork-elastic",
+    )
+    val interactionSource = remember { MutableInteractionSource() }
 
     Box(
         modifier = Modifier
             .size(size)
             .aspectRatio(1f)
-            .semantics { contentDescription = description },
+            .graphicsLayer {
+                translationX = elastic
+                val breathing = 1f + (abs(elastic) / sizePx) * 0.02f
+                scaleX = breathing
+                scaleY = breathing
+            }
+            .combinedClickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onShowControls,
+                onDoubleClick = onOpenPlayer,
+            )
+            .pointerInput(canSkipNext, canSkipPrevious, thresholdPx) {
+                if (!canSwipe) return@pointerInput
+                detectDragGestures(
+                    onDragStart = {
+                        dragging = true
+                        armed = false
+                        dragX = 0f
+                        dragY = 0f
+                    },
+                    onDragCancel = {
+                        dragging = false
+                        armed = false
+                        dragX = 0f
+                        dragY = 0f
+                    },
+                    onDragEnd = {
+                        val swipe = ArtworkSwipe.direction(dragX, dragY, sizePx)
+                        val triggered = armed
+                        dragging = false
+                        armed = false
+                        dragX = 0f
+                        dragY = 0f
+                        val now = SystemClock.elapsedRealtime()
+                        if (triggered && swipe != null && now - lastSkipAt > 600L) {
+                            lastSkipAt = now
+                            when (swipe) {
+                                SwipeDirection.NEXT -> onSkipNext()
+                                SwipeDirection.PREVIOUS -> onSkipPrevious()
+                            }
+                        }
+                    },
+                    onDrag = { change, amount ->
+                        change.consume()
+                        dragX = (dragX + amount.x)
+                            .coerceIn(-thresholdPx * 1.4f, thresholdPx * 1.4f)
+                        dragY += amount.y
+                        val direction = ArtworkSwipe.direction(dragX, dragY, sizePx)
+                        val directionCanSkip = when (direction) {
+                            SwipeDirection.NEXT -> canSkipNext
+                            SwipeDirection.PREVIOUS -> canSkipPrevious
+                            null -> false
+                        }
+                        if (!armed && directionCanSkip) {
+                            armed = true
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        }
+                    },
+                )
+            }
+            .semantics {
+                contentDescription = description
+                customActions = listOf(
+                    CustomAccessibilityAction(label = openPlayerLabel) {
+                        onOpenPlayer()
+                        true
+                    },
+                    CustomAccessibilityAction(label = previousLabel) {
+                        onSkipPrevious()
+                        true
+                    },
+                    CustomAccessibilityAction(label = nextLabel) {
+                        onSkipNext()
+                        true
+                    },
+                )
+            },
         contentAlignment = Alignment.Center,
     ) {
-        if (artwork != null) {
-            val image = remember(artwork) { artwork.asImageBitmap() }
-            Image(
-                painter = BitmapPainter(image),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .featheredCircle(),
-            )
-        } else {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clip(CircleShape)
-                    .background(palette.background),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = "♫",
-                    color = palette.accent,
-                    fontSize = with(density) { (size.toPx() * 0.38f).toSp() },
-                    textAlign = TextAlign.Center,
+        Crossfade(
+            targetState = artwork,
+            animationSpec = tween(420),
+            label = "artwork-crossfade",
+        ) { image ->
+            if (image != null) {
+                val imageBitmap = remember(image) { image.asImageBitmap() }
+                Image(
+                    painter = BitmapPainter(imageBitmap),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
                 )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(CircleShape)
+                        .background(palette.background),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "♫",
+                        color = palette.accent,
+                        fontSize = with(density) { (size.toPx() * 0.38f).toSp() },
+                        textAlign = TextAlign.Center,
+                    )
+                }
             }
         }
     }
@@ -382,8 +531,11 @@ private fun PlaybackDot(
     notificationAccessGranted: Boolean,
     palette: ClockPalette,
     size: Dp,
+    pomodoroState: PomodoroUiState,
     onOpenNotificationAccess: () -> Unit,
     onTogglePlayback: () -> Unit,
+    onTogglePomodoro: () -> Unit,
+    onResetPomodoro: () -> Unit,
 ) {
     val enabled = !notificationAccessGranted || mediaState.isAvailable
     val playing = mediaState.isAvailable && mediaState.isPlaying
@@ -397,26 +549,84 @@ private fun PlaybackDot(
         animationSpec = tween(700),
         label = "control-color",
     )
+    val timerColor by animateColorAsState(
+        targetValue = palette.timerLiquid,
+        animationSpec = tween(700),
+        label = "timer-liquid-color",
+    )
+    val view = LocalView.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val timerLabel = stringResource(R.string.pomodoro_timer)
+    val resetTimerLabel = stringResource(R.string.reset_pomodoro)
     Box(
         modifier = Modifier
             .size(size)
             .aspectRatio(1f)
-            .alpha(if (enabled) 1f else 0.38f)
+            .alpha(if (enabled || pomodoroState.active) 1f else 0.55f)
             .clip(CircleShape)
             .background(background)
-            .clickable(
-                enabled = enabled,
-                onClickLabel = actionLabel,
+            .combinedClickable(
+                interactionSource = interactionSource,
+                indication = null,
                 role = Role.Button,
+                onClickLabel = actionLabel,
+                onLongClickLabel = timerLabel,
+                onLongClick = {
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    onTogglePomodoro()
+                },
+                onDoubleClick = {
+                    if (pomodoroState.active) onResetPomodoro()
+                },
                 onClick = if (notificationAccessGranted) {
                     onTogglePlayback
                 } else {
                     onOpenNotificationAccess
                 },
             )
-            .semantics { contentDescription = actionLabel },
+            .semantics {
+                contentDescription = actionLabel
+                customActions = buildList {
+                    add(
+                        CustomAccessibilityAction(label = timerLabel) {
+                            onTogglePomodoro()
+                            true
+                        },
+                    )
+                    if (pomodoroState.active) {
+                        add(
+                            CustomAccessibilityAction(label = resetTimerLabel) {
+                                onResetPomodoro()
+                                true
+                            },
+                        )
+                    }
+                }
+            },
         contentAlignment = Alignment.Center,
     ) {
+        val progress = pomodoroState.progress
+        if (pomodoroState.active && progress != null) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val width = this.size.width
+                val height = this.size.height
+                val fill = height * progress.coerceIn(0f, 1f)
+                if (fill > 0f) {
+                    drawRect(
+                        color = timerColor,
+                        topLeft = Offset.Zero,
+                        size = Size(width, fill),
+                    )
+                }
+                if (progress < 0.002f) {
+                    drawRect(
+                        color = timerColor,
+                        topLeft = Offset.Zero,
+                        size = Size(width, 1.dp.toPx()),
+                    )
+                }
+            }
+        }
         PlaybackGlyph(
             playing = playing,
             color = palette.background,
@@ -597,6 +807,12 @@ private fun LandscapeClockPreview() {
             onOpenNotificationAccess = {},
             onNextPalette = {},
             onTogglePlayback = {},
+            onOpenPlayer = {},
+            onSkipNext = {},
+            onSkipPrevious = {},
+            pomodoroState = PomodoroUiState(),
+            onTogglePomodoro = {},
+            onResetPomodoro = {},
         )
     }
 }

@@ -4,11 +4,12 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 
 /**
- * A palette has exactly three visual roles. The album artwork keeps its own
- * colors, but every drawn UI element uses one of these three.
+ * A palette has three everyday roles plus one dedicated timer liquid color.
+ * The timer color is only allowed on screen while the Pomodoro timer is active.
  *
- * [accent] is intentionally the lightest color: it paints the central dots and
- * the intersection where two overlapping digits meet.
+ * [accent] paints the central dots and the intersection where two overlapping
+ * digits meet. [timerLiquid] is a deliberately light mist so the black play
+ * glyph stays readable inside the liquid-filled button.
  */
 @Immutable
 data class ClockPalette(
@@ -17,6 +18,7 @@ data class ClockPalette(
     val digitA: Color,
     val digitB: Color,
     val accent: Color,
+    val timerLiquid: Color,
     val background: Color = Color.Black,
 ) {
     val control: Color get() = accent
@@ -26,7 +28,7 @@ data class ClockPalette(
 
     fun digitColorAt(position: Int): Color = if (position % 2 == 0) digitA else digitB
 
-    /** Derived roles must never introduce a fourth hue. */
+    /** Everyday UI is strictly limited to three hues. */
     val foregroundColors: Set<Color> get() = setOf(digitA, digitB, accent)
 }
 
@@ -40,6 +42,7 @@ object ClockPalettes {
             digitA = Color(0xFFC7A6FF),
             digitB = Color(0xFFFF9D7A),
             accent = Color(0xFFE8FF70),
+            timerLiquid = Color(0xFFDCCFFF),
             background = Color(0xFF000000),
         ),
         ClockPalette(
@@ -48,6 +51,7 @@ object ClockPalettes {
             digitA = Color(0xFFFFB4A2),
             digitB = Color(0xFFFF8FAB),
             accent = Color(0xFFFFD166),
+            timerLiquid = Color(0xFFD9F3FF),
             background = Color(0xFF000000),
         ),
         ClockPalette(
@@ -56,6 +60,7 @@ object ClockPalettes {
             digitA = Color(0xFFA9B7FF),
             digitB = Color(0xFF70F5D2),
             accent = Color(0xFF9AE6FF),
+            timerLiquid = Color(0xFFFFE1D6),
             background = Color(0xFF000000),
         ),
         ClockPalette(
@@ -64,6 +69,7 @@ object ClockPalettes {
             digitA = Color(0xFFF5F3EA),
             digitB = Color(0xFFD9D6CA),
             accent = Color(0xFFF5F3EA),
+            timerLiquid = Color(0xFFDDE7F2),
             background = Color(0xFF000000),
         ),
         ClockPalette(
@@ -72,6 +78,43 @@ object ClockPalettes {
             digitA = Color(0xFFFF9671),
             digitB = Color(0xFFFFC75F),
             accent = Color(0xFFF9F871),
+            timerLiquid = Color(0xFFD9ECFF),
+            background = Color(0xFF000000),
+        ),
+        ClockPalette(
+            id = "berry-neon",
+            displayName = "莓果霓虹",
+            digitA = Color(0xFFFF5C8A),
+            digitB = Color(0xFFB388FF),
+            accent = Color(0xFFFFD1E8),
+            timerLiquid = Color(0xFFE4D9FF),
+            background = Color(0xFF000000),
+        ),
+        ClockPalette(
+            id = "deep-sea-nebula",
+            displayName = "深海星雲",
+            digitA = Color(0xFF7C6CFF),
+            digitB = Color(0xFF3DD9B4),
+            accent = Color(0xFFC9F7FF),
+            timerLiquid = Color(0xFFFFE0EA),
+            background = Color(0xFF000000),
+        ),
+        ClockPalette(
+            id = "rose-quartz",
+            displayName = "玫瑰石英",
+            digitA = Color(0xFFFF8A9E),
+            digitB = Color(0xFFE6C7FF),
+            accent = Color(0xFFFFF0F5),
+            timerLiquid = Color(0xFFD9E8FF),
+            background = Color(0xFF000000),
+        ),
+        ClockPalette(
+            id = "terracotta-blue",
+            displayName = "赤陶藍",
+            digitA = Color(0xFFFF7A59),
+            digitB = Color(0xFF5CA8FF),
+            accent = Color(0xFFFFE1D6),
+            timerLiquid = Color(0xFFE6F7FF),
             background = Color(0xFF000000),
         ),
     )

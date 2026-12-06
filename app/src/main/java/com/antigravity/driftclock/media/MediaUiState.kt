@@ -15,6 +15,11 @@ data class MediaUiState(
     val artwork: Bitmap? = null,
     val artworkWidth: Int = 0,
     val artworkHeight: Int = 0,
+    val artworkKey: String? = null,
+    val trackKey: String? = null,
+    val dominantColorArgb: Int? = null,
+    val canSkipNext: Boolean = false,
+    val canSkipPrevious: Boolean = false,
 )
 
 /** In-process bridge between the system-bound listener and the Compose activity. */
@@ -22,33 +27,67 @@ object MediaStateRepository {
     private val _state = MutableStateFlow(MediaUiState())
     val state: StateFlow<MediaUiState> = _state.asStateFlow()
 
-    private var transportControls: MediaController.TransportControls? = null
+    @Volatile
+    private var controller: MediaController? = null
 
-    fun publish(state: MediaUiState, controls: MediaController.TransportControls?) {
-        transportControls = controls
+    fun publish(state: MediaUiState, controller: MediaController?) {
+        this.controller = controller
         _state.value = state
     }
 
     fun clear() {
-        transportControls = null
+        controller = null
         _state.value = MediaUiState()
     }
 
-    fun updateArtwork(artwork: Bitmap) {
+    fun updateArtwork(
+        artwork: Bitmap,
+        artworkKey: String?,
+        dominantColorArgb: Int?,
+    ) {
         val current = _state.value
         _state.value = current.copy(
             artwork = artwork,
             artworkWidth = artwork.width,
             artworkHeight = artwork.height,
+            artworkKey = artworkKey,
+            dominantColorArgb = dominantColorArgb,
         )
     }
 
     fun togglePlayback() {
-        val controls = transportControls ?: return
         try {
+            val controls = controller?.transportControls ?: return
             if (_state.value.isPlaying) controls.pause() else controls.play()
         } catch (error: RuntimeException) {
             Log.w("DriftClockMedia", "The media app rejected a playback command", error)
+        }
+    }
+
+    fun skipToNext() {
+        try {
+            controller?.transportControls?.skipToNext()
+        } catch (error: RuntimeException) {
+            Log.w("DriftClockMedia", "The media app rejected skip-to-next", error)
+        }
+    }
+
+    fun skipToPrevious() {
+        try {
+            controller?.transportControls?.skipToPrevious()
+        } catch (error: RuntimeException) {
+            Log.w("DriftClockMedia", "The media app rejected skip-to-previous", error)
+        }
+    }
+
+    fun openSessionActivity(): Boolean {
+        return try {
+            val pendingIntent = controller?.sessionActivity ?: return false
+            pendingIntent.send()
+            true
+        } catch (error: Exception) {
+            Log.w("DriftClockMedia", "Could not open the source media app", error)
+            false
         }
     }
 }

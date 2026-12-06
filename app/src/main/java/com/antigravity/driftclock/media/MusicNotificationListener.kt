@@ -37,6 +37,12 @@ class MusicNotificationListener : NotificationListenerService(),
     private var bestArtwork: Bitmap? = null
     private var requestedArtworkKey: String? = null
     private var artworkLoadId = 0
+    private var processedBitmap: Bitmap? = null
+    private var processedRaw: Bitmap? = null
+    private var processedArtKey: String? = null
+    private var processedDominantColor: Int? = null
+    private var processingRaw: Bitmap? = null
+    private var artworkProcessVersion = 0
 
     private val controllerCallback = object : MediaController.Callback() {
         override fun onPlaybackStateChanged(state: PlaybackState?) {
@@ -154,7 +160,11 @@ class MusicNotificationListener : NotificationListenerService(),
         artworkCacheKey = null
         bestArtwork = null
         requestedArtworkKey = null
+        processingRaw = null
+        processedRaw = null
+        processedArtKey = null
         artworkLoadId++
+        artworkProcessVersion++
         if (next != null) {
             try {
                 next.registerCallback(controllerCallback, mainHandler)
@@ -192,13 +202,18 @@ class MusicNotificationListener : NotificationListenerService(),
                 append('|')
                 append(metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM))
                 append('|')
+                append(metadata?.getText(MediaMetadata.METADATA_KEY_ARTIST))
+                append('|')
                 append(artworkUris.joinToString(","))
             }
             if (artworkCacheKey != artKey) {
                 artworkCacheKey = artKey
                 bestArtwork = null
                 requestedArtworkKey = null
+                processingRaw = null
+                processedRaw = null
                 artworkLoadId++
+                artworkProcessVersion++
             }
             if (syncArtwork != null &&
                 (bestArtwork == null ||
@@ -207,12 +222,30 @@ class MusicNotificationListener : NotificationListenerService(),
             ) {
                 bestArtwork = syncArtwork
             }
-            val artwork = bestArtwork
             val title = metadata?.getText(MediaMetadata.METADATA_KEY_TITLE)?.toString()
                 ?: mediaNotification?.extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()
             val artist = metadata?.getText(MediaMetadata.METADATA_KEY_ARTIST)?.toString()
-                ?: metadata?.getText(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)?.toString()
                 ?: mediaNotification?.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()
+                ?: metadata?.getText(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)?.toString()
+            val actions = playback?.actions ?: 0L
+            val hasNewArtwork = syncArtwork != null || artworkUris.isNotEmpty()
+            val previous = MediaStateRepository.state.value
+            val currentProcessed = processedArtKey == artKey
+            val artwork = when {
+                currentProcessed -> processedBitmap
+                hasNewArtwork -> previous.artwork
+                else -> null
+            }
+            val artworkKey = when {
+                currentProcessed -> artKey
+                hasNewArtwork -> previous.artworkKey
+                else -> null
+            }
+            val dominant = when {
+                currentProcessed -> processedDominantColor
+                hasNewArtwork -> previous.dominantColorArgb
+                else -> null
+            }
 
             MediaStateRepository.publish(
                 MediaUiState(
@@ -223,10 +256,16 @@ class MusicNotificationListener : NotificationListenerService(),
                     artwork = artwork,
                     artworkWidth = artwork?.width ?: 0,
                     artworkHeight = artwork?.height ?: 0,
+                    artworkKey = artworkKey,
+                    trackKey = artKey,
+                    dominantColorArgb = dominant,
+                    canSkipNext = actions and PlaybackState.ACTION_SKIP_TO_NEXT != 0L,
+                    canSkipPrevious = actions and PlaybackState.ACTION_SKIP_TO_PREVIOUS != 0L,
                 ),
-                controller.transportControls,
+                controller,
             )
             requestHighResolutionArtwork(controller, artKey, artworkUris)
+            maybeProcessArtwork(controller, artKey)
         } catch (error: RuntimeException) {
             Log.w("DriftClockMedia", "Could not publish media state", error)
         } catch (error: OutOfMemoryError) {
@@ -268,8 +307,55 @@ class MusicNotificationListener : NotificationListenerService(),
                     normalized.width * normalized.height > previous.width * previous.height
                 ) {
                     bestArtwork = normalized
+                    publishCurrentController()
                 }
-                MediaStateRepository.updateArtwork(bestArtwork ?: normalized)
+            }
+        }
+    }
+
+    private fun maybeProcessArtwork(controller: MediaController, artKey: String) {
+        val raw = bestArtwork ?: return
+        if (raw === processedRaw || raw === processingRaw) return
+        processingRaw = raw
+        val version = ++artworkProcessVersion
+        val token = controller.sessionToken
+        artworkExecutor.execute {
+            val processed = try {
+                ArtworkProcessor.process(raw)
+            } catch (error: OutOfMemoryError) {
+                Log.w("DriftClockMedia", "Could not bake feathered artwork", error)
+                null
+            } catch (error: RuntimeException) {
+                Log.w("DriftClockMedia", "Could not bake feathered artwork", error)
+                null
+            }
+            if (processed == null) {
+                mainHandler.post {
+                    if (version == artworkProcessVersion &&
+                        currentController?.sessionToken == token &&
+                        artworkCacheKey == artKey
+                    ) {
+                        processingRaw = null
+                    }
+                }
+                return@execute
+            }
+            mainHandler.post {
+                if (version != artworkProcessVersion ||
+                    currentController?.sessionToken != token ||
+                    artworkCacheKey != artKey
+                ) {
+                    return@post
+                }
+                processedRaw = raw
+                processedBitmap = processed.bitmap
+                processedArtKey = artKey
+                processedDominantColor = processed.dominantColorArgb
+                MediaStateRepository.updateArtwork(
+                    artwork = processed.bitmap,
+                    artworkKey = artKey,
+                    dominantColorArgb = processed.dominantColorArgb,
+                )
             }
         }
     }

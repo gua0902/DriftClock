@@ -16,7 +16,18 @@ class ClockPreferences(context: Context) {
             preferences.edit().putString(KEY_PALETTE_ID, value).apply()
         }
 
+    /** A manual palette choice stays locked only for this track key. */
+    var lockedTrackKey: String?
+        get() = preferences.getString(KEY_LOCKED_TRACK, null)
+        set(value) {
+            preferences.edit().apply {
+                if (value == null) remove(KEY_LOCKED_TRACK)
+                else putString(KEY_LOCKED_TRACK, value)
+            }.apply()
+        }
+
     private companion object {
         const val KEY_PALETTE_ID = "palette_id"
+        const val KEY_LOCKED_TRACK = "locked_track_key"
     }
 }

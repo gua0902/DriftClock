@@ -8,22 +8,28 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PaletteContrastTest {
-    private val originalPalettes = mapOf(
-        "lime-lavender" to listOf(0xFFC7A6FF, 0xFFFF9D7A, 0xFFE8FF70),
-        "peach-soda" to listOf(0xFFFFB4A2, 0xFFFF8FAB, 0xFFFFD166),
-        "glacier" to listOf(0xFFA9B7FF, 0xFF70F5D2, 0xFF9AE6FF),
-        "milk" to listOf(0xFFF5F3EA, 0xFFD9D6CA, 0xFFF5F3EA),
-        "apricot" to listOf(0xFFFF9671, 0xFFFFC75F, 0xFFF9F871),
+    private val expectedPalettes = mapOf(
+        "lime-lavender" to listOf(0xFFC7A6FF, 0xFFFF9D7A, 0xFFE8FF70, 0xFFDCCFFF),
+        "peach-soda" to listOf(0xFFFFB4A2, 0xFFFF8FAB, 0xFFFFD166, 0xFFD9F3FF),
+        "glacier" to listOf(0xFFA9B7FF, 0xFF70F5D2, 0xFF9AE6FF, 0xFFFFE1D6),
+        "milk" to listOf(0xFFF5F3EA, 0xFFD9D6CA, 0xFFF5F3EA, 0xFFDDE7F2),
+        "apricot" to listOf(0xFFFF9671, 0xFFFFC75F, 0xFFF9F871, 0xFFD9ECFF),
+        "berry-neon" to listOf(0xFFFF5C8A, 0xFFB388FF, 0xFFFFD1E8, 0xFFE4D9FF),
+        "deep-sea-nebula" to listOf(0xFF7C6CFF, 0xFF3DD9B4, 0xFFC9F7FF, 0xFFFFE0EA),
+        "rose-quartz" to listOf(0xFFFF8A9E, 0xFFE6C7FF, 0xFFFFF0F5, 0xFFD9E8FF),
+        "terracotta-blue" to listOf(0xFFFF7A59, 0xFF5CA8FF, 0xFFFFE1D6, 0xFFE6F7FF),
     )
+
     @Test
-    fun `original five palettes and their colors stay unchanged`() {
-        assertEquals(5, ClockPalettes.presets.size)
-        originalPalettes.forEach { (id, expected) ->
+    fun `all nine palettes keep their exact colors`() {
+        assertEquals(9, ClockPalettes.presets.size)
+        expectedPalettes.forEach { (id, expected) ->
             val palette = ClockPalettes.byId(id)
             assertEquals(id, palette.id)
             assertEquals(Color(expected[0]), palette.digitA)
             assertEquals(Color(expected[1]), palette.digitB)
             assertEquals(Color(expected[2]), palette.accent)
+            assertEquals(Color(expected[3]), palette.timerLiquid)
         }
     }
 
@@ -37,6 +43,18 @@ class PaletteContrastTest {
                     ratio >= 3f,
                 )
             }
+            val timerRatio = (relativeLuminance(palette.timerLiquid) + 0.05f) / 0.05f
+            assertTrue("${palette.id} timer color has only $timerRatio:1", timerRatio >= 3f)
+        }
+    }
+
+    @Test
+    fun `timer liquid is a distinct fourth role`() {
+        ClockPalettes.presets.forEach { palette ->
+            assertTrue(palette.timerLiquid != palette.accent)
+            assertTrue(palette.timerLiquid != palette.digitA)
+            assertTrue(palette.timerLiquid != palette.digitB)
+            assertTrue(palette.foregroundColors.size in 2..3)
         }
     }
 
