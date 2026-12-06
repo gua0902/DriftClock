@@ -50,7 +50,6 @@ class MainActivity : ComponentActivity() {
                         preferences.paletteId = next.id
                     },
                     onTogglePlayback = MediaStateRepository::togglePlayback,
-                    onSeekToFraction = MediaStateRepository::seekToFraction,
                 )
             }
         }

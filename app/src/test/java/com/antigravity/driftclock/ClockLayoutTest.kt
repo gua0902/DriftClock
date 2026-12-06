@@ -37,4 +37,11 @@ class ClockLayoutTest {
         assertTrue(metrics.totalWidthPx <= 344f)
         assertTrue(metrics.fontSizePx > 0f)
     }
+
+    @Test
+    fun `zero-sized first measure never creates an invalid font size`() {
+        val metrics = ClockLayout.forViewport(widthPx = 0f, heightPx = 0f)
+
+        assertTrue(metrics.fontSizePx >= 1f)
+    }
 }

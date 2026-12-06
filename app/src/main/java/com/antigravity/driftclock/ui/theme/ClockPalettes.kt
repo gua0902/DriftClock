@@ -74,62 +74,6 @@ object ClockPalettes {
             accent = Color(0xFFF9F871),
             background = Color(0xFF000000),
         ),
-
-        // The palettes below are unmodified accents from published color systems.
-        // https://catppuccin.com/palette/ (Mocha)
-        ClockPalette(
-            id = "catppuccin-mocha",
-            displayName = "Catppuccin 摩卡",
-            digitA = Color(0xFFFAB387),
-            digitB = Color(0xFFF5C2E7),
-            accent = Color(0xFFF9E2AF),
-            background = Color(0xFF000000),
-        ),
-        // https://github.com/folke/tokyonight.nvim
-        ClockPalette(
-            id = "tokyo-night",
-            displayName = "東京夜",
-            digitA = Color(0xFF7AA2F7),
-            digitB = Color(0xFFBB9AF7),
-            accent = Color(0xFF7DCFFF),
-            background = Color(0xFF000000),
-        ),
-        // https://www.nordtheme.com/
-        ClockPalette(
-            id = "nord",
-            displayName = "Nord 北境",
-            digitA = Color(0xFFBF616A),
-            digitB = Color(0xFF88C0D0),
-            accent = Color(0xFFEBCB8B),
-            background = Color(0xFF000000),
-        ),
-        // https://github.com/morhetz/gruvbox
-        ClockPalette(
-            id = "gruvbox-dark",
-            displayName = "Gruvbox 暖木",
-            digitA = Color(0xFFFE8019),
-            digitB = Color(0xFF8EC07C),
-            accent = Color(0xFFFABD2F),
-            background = Color(0xFF000000),
-        ),
-        // Okabe & Ito (2008), color universal design palette.
-        ClockPalette(
-            id = "okabe-ito",
-            displayName = "Okabe-Ito 友善",
-            digitA = Color(0xFFD55E00),
-            digitB = Color(0xFF56B4E9),
-            accent = Color(0xFFF0E442),
-            background = Color(0xFF000000),
-        ),
-        // https://ethanschoonover.com/solarized/
-        ClockPalette(
-            id = "solarized-dark",
-            displayName = "Solarized 日蝕",
-            digitA = Color(0xFFD33682),
-            digitB = Color(0xFFB58900),
-            accent = Color(0xFF2AA198),
-            background = Color(0xFF000000),
-        ),
     )
 
     fun byId(id: String): ClockPalette = presets.firstOrNull { it.id == id } ?: presets.first()

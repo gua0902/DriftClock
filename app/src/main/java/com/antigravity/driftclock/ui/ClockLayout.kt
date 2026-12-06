@@ -29,7 +29,10 @@ object ClockLayout {
     const val DIGIT_CENTER_SPACING_EM = 0.42f
 
     fun forViewport(widthPx: Float, heightPx: Float): ClockLayoutMetrics {
+        // During the first measure pass a viewport can briefly be zero-sized.
+        // Android text paths require a positive text size, so never publish 0.
         val fontSize = minOf(widthPx * WIDTH_FACTOR, heightPx * HEIGHT_FACTOR)
+            .coerceAtLeast(1f)
         return ClockLayoutMetrics(
             fontSizePx = fontSize,
             pairWidthPx = fontSize * PAIR_WIDTH_EM,

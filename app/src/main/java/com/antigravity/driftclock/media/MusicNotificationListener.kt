@@ -14,7 +14,6 @@ import android.media.session.PlaybackState
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
@@ -179,7 +178,7 @@ class MusicNotificationListener : NotificationListenerService(),
             val syncArtwork = buildList {
                 addAll(metadataArtworks(metadata))
                 notificationArtwork(mediaNotification)?.let(::add)
-            }.maxByOrNull { it.width * it.height }
+            }.maxByOrNull { it.width * it.height }?.let(::normalizeArtwork)
             val artworkUris = buildList {
                 metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI)
                     ?.takeIf(::isLocalArtworkUri)?.let(::add)
@@ -214,13 +213,6 @@ class MusicNotificationListener : NotificationListenerService(),
             val artist = metadata?.getText(MediaMetadata.METADATA_KEY_ARTIST)?.toString()
                 ?: metadata?.getText(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)?.toString()
                 ?: mediaNotification?.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()
-            val duration = metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION)
-                ?.takeIf { it > 0L } ?: 0L
-            val actions = playback?.actions ?: 0L
-            val canSeek = duration > 0L && actions and PlaybackState.ACTION_SEEK_TO != 0L
-            val position = playback?.position?.coerceIn(0L, duration) ?: 0L
-            val positionUpdatedAt = playback?.lastPositionUpdateTime
-                ?.takeIf { it > 0L } ?: SystemClock.elapsedRealtime()
 
             MediaStateRepository.publish(
                 MediaUiState(
@@ -231,17 +223,16 @@ class MusicNotificationListener : NotificationListenerService(),
                     artwork = artwork,
                     artworkWidth = artwork?.width ?: 0,
                     artworkHeight = artwork?.height ?: 0,
-                    durationMs = duration,
-                    positionMs = position,
-                    positionUpdatedAtElapsedMs = positionUpdatedAt,
-                    playbackSpeed = playback?.playbackSpeed ?: 1f,
-                    canSeek = canSeek,
                 ),
                 controller.transportControls,
             )
             requestHighResolutionArtwork(controller, artKey, artworkUris)
         } catch (error: RuntimeException) {
             Log.w("DriftClockMedia", "Could not publish media state", error)
+        } catch (error: OutOfMemoryError) {
+            Log.w("DriftClockMedia", "Media artwork exhausted memory; clearing state", error)
+            bestArtwork = null
+            MediaStateRepository.clear()
         }
     }
 
@@ -255,7 +246,15 @@ class MusicNotificationListener : NotificationListenerService(),
         val requestId = ++artworkLoadId
         val token = controller.sessionToken
         artworkExecutor.execute {
-            val loaded = ArtworkLoader.loadBest(this, uris) ?: return@execute
+            val loaded = try {
+                ArtworkLoader.loadBest(this, uris)
+            } catch (error: OutOfMemoryError) {
+                Log.w("DriftClockMedia", "Album artwork exhausted memory", error)
+                null
+            } catch (error: RuntimeException) {
+                Log.w("DriftClockMedia", "Album artwork loader failed", error)
+                null
+            } ?: return@execute
             mainHandler.post {
                 if (requestId != artworkLoadId ||
                     currentController?.sessionToken != token ||
@@ -263,13 +262,14 @@ class MusicNotificationListener : NotificationListenerService(),
                 ) {
                     return@post
                 }
+                val normalized = normalizeArtwork(loaded) ?: return@post
                 val previous = bestArtwork
                 if (previous == null ||
-                    loaded.width * loaded.height > previous.width * previous.height
+                    normalized.width * normalized.height > previous.width * previous.height
                 ) {
-                    bestArtwork = loaded
+                    bestArtwork = normalized
                 }
-                MediaStateRepository.updateArtwork(bestArtwork ?: loaded)
+                MediaStateRepository.updateArtwork(bestArtwork ?: normalized)
             }
         }
     }
@@ -323,6 +323,25 @@ class MusicNotificationListener : NotificationListenerService(),
             }
         }
         return artworks
+    }
+
+    private fun normalizeArtwork(bitmap: Bitmap): Bitmap? {
+        if (bitmap.width <= MAX_ART_SIZE && bitmap.height <= MAX_ART_SIZE) return bitmap
+        return try {
+            val scale = min(
+                MAX_ART_SIZE.toFloat() / bitmap.width,
+                MAX_ART_SIZE.toFloat() / bitmap.height,
+            )
+            val width = (bitmap.width * scale).roundToInt().coerceAtLeast(1)
+            val height = (bitmap.height * scale).roundToInt().coerceAtLeast(1)
+            Bitmap.createScaledBitmap(bitmap, width, height, true)
+        } catch (error: OutOfMemoryError) {
+            Log.w("DriftClockMedia", "Album artwork was too large to normalize", error)
+            null
+        } catch (error: RuntimeException) {
+            Log.w("DriftClockMedia", "Could not normalize album artwork", error)
+            null
+        }
     }
 
     private fun drawableToBitmap(drawable: Drawable?): Bitmap? {

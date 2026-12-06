@@ -15,17 +15,9 @@ class PaletteContrastTest {
         "milk" to listOf(0xFFF5F3EA, 0xFFD9D6CA, 0xFFF5F3EA),
         "apricot" to listOf(0xFFFF9671, 0xFFFFC75F, 0xFFF9F871),
     )
-    private val newPaletteIds = setOf(
-        "catppuccin-mocha",
-        "tokyo-night",
-        "nord",
-        "gruvbox-dark",
-        "okabe-ito",
-        "solarized-dark",
-    )
-
     @Test
     fun `original five palettes and their colors stay unchanged`() {
+        assertEquals(5, ClockPalettes.presets.size)
         originalPalettes.forEach { (id, expected) ->
             val palette = ClockPalettes.byId(id)
             assertEquals(id, palette.id)
@@ -45,18 +37,6 @@ class PaletteContrastTest {
                     ratio >= 3f,
                 )
             }
-        }
-    }
-
-    @Test
-    fun `new palettes use the lightest color for the progress and overlap role`() {
-        ClockPalettes.presets.filter { it.id in newPaletteIds }.forEach { palette ->
-            val accentLuminance = relativeLuminance(palette.accent)
-            assertTrue(
-                "${palette.id} accent is not the lightest role",
-                accentLuminance >= relativeLuminance(palette.digitA) &&
-                    accentLuminance >= relativeLuminance(palette.digitB),
-            )
         }
     }
 

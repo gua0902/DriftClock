@@ -6,6 +6,7 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.provider.Settings
+import android.util.Log
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -143,12 +144,16 @@ fun OverlappingDigitPair(
         scratch.first.computeBounds(scratch.firstBounds, true)
         scratch.second.computeBounds(scratch.secondBounds, true)
         if (RectF.intersects(scratch.firstBounds, scratch.secondBounds)) {
-            scratch.overlap.set(scratch.first)
-            if (scratch.overlap.op(scratch.second, Path.Op.INTERSECT) &&
-                !scratch.overlap.isEmpty
-            ) {
-                scratch.paint.color = animatedOverlap.toArgb()
-                canvas.drawPath(scratch.overlap, scratch.paint)
+            try {
+                scratch.overlap.set(scratch.first)
+                if (scratch.overlap.op(scratch.second, Path.Op.INTERSECT) &&
+                    !scratch.overlap.isEmpty
+                ) {
+                    scratch.paint.color = animatedOverlap.toArgb()
+                    canvas.drawPath(scratch.overlap, scratch.paint)
+                }
+            } catch (error: RuntimeException) {
+                Log.w("DriftClockGlyphs", "Could not compute overlap accent", error)
             }
         }
     }

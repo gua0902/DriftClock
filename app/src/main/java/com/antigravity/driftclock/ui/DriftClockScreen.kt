@@ -1,15 +1,9 @@
 package com.antigravity.driftclock.ui
 
 import android.graphics.Bitmap
-import android.os.Build
-import android.os.SystemClock
 import android.text.format.DateFormat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -20,7 +14,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -50,17 +43,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -68,14 +57,10 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.BitmapPainter
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -94,22 +79,15 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.antigravity.driftclock.ClockFormatter
 import com.antigravity.driftclock.ClockTime
 import com.antigravity.driftclock.R
-import com.antigravity.driftclock.media.ArtworkQuality
 import com.antigravity.driftclock.media.MediaUiState
 import com.antigravity.driftclock.ui.components.DriftLimits
 import com.antigravity.driftclock.ui.components.OverlappingDigitPair
-import com.antigravity.driftclock.ui.components.TiltMapper
 import com.antigravity.driftclock.ui.components.featheredCircle
 import com.antigravity.driftclock.ui.components.liquidDrift
-import com.antigravity.driftclock.ui.components.rememberTiltParallaxState
 import com.antigravity.driftclock.ui.theme.ClockPalette
 import com.antigravity.driftclock.ui.theme.ClockPalettes
 import com.antigravity.driftclock.ui.theme.DriftClockTheme
 import kotlinx.coroutines.delay
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.roundToInt
-import kotlin.math.sin
 
 @Composable
 fun DriftClockScreen(
@@ -119,7 +97,6 @@ fun DriftClockScreen(
     onOpenNotificationAccess: () -> Unit,
     onNextPalette: () -> Unit,
     onTogglePlayback: () -> Unit,
-    onSeekToFraction: (Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -169,7 +146,6 @@ fun DriftClockScreen(
                 notificationAccessGranted = notificationAccessGranted,
                 onOpenNotificationAccess = onOpenNotificationAccess,
                 onTogglePlayback = onTogglePlayback,
-                onSeekToFraction = onSeekToFraction,
                 modifier = Modifier
                     .align(Alignment.Center)
                     .fillMaxSize()
@@ -231,14 +207,8 @@ private fun ClockFace(
     notificationAccessGranted: Boolean,
     onOpenNotificationAccess: () -> Unit,
     onTogglePlayback: () -> Unit,
-    onSeekToFraction: (Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var seekPreview by remember { mutableStateOf<Float?>(null) }
-    val latestMediaState by rememberUpdatedState(mediaState)
-    val latestOnSeek by rememberUpdatedState(onSeekToFraction)
-    val haptics = LocalHapticFeedback.current
-
     BoxWithConstraints(modifier = modifier, contentAlignment = Alignment.Center) {
         val density = LocalDensity.current
         val metrics = remember(maxWidth, maxHeight, density) {
@@ -252,15 +222,8 @@ private fun ClockFace(
         val dotSize = with(density) { metrics.dotDiameterPx.toDp() }
         val spacing = with(density) { metrics.spacingPx.toDp() }
         val centerHeight = with(density) { metrics.centerHeightPx.toDp() }
-        val tilt = rememberTiltParallaxState(enabled = true)
 
         Row(
-            modifier = Modifier.graphicsLayer {
-                translationX = TiltMapper.contribution(tilt.x) *
-                    TiltMapper.MAX_OFFSET_DP.dp.toPx()
-                translationY = TiltMapper.contribution(tilt.y) *
-                    TiltMapper.MAX_OFFSET_DP.dp.toPx()
-            },
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -276,36 +239,8 @@ private fun ClockFace(
             Spacer(Modifier.width(spacing))
             Column(
                 modifier = Modifier
-                    .width(dotSize + 16.dp)
+                    .width(dotSize + 4.dp)
                     .height(centerHeight)
-                    .pointerInput(mediaState.canSeek) {
-                        if (!latestMediaState.canSeek) return@pointerInput
-                        var preview = 0f
-                        var lastQuarter = -1
-                        detectVerticalDragGestures(
-                            onDragStart = {
-                                preview = latestMediaState.progressAt()
-                                seekPreview = preview
-                                lastQuarter = (preview * 4f).toInt()
-                            },
-                            onDragEnd = {
-                                if (latestMediaState.canSeek) latestOnSeek(preview)
-                                seekPreview = null
-                            },
-                            onDragCancel = { seekPreview = null },
-                            onVerticalDrag = { change, dragAmount ->
-                                change.consume()
-                                val delta = -dragAmount / size.height.toFloat()
-                                preview = (preview + delta).coerceIn(0f, 1f)
-                                seekPreview = preview
-                                val quarter = (preview * 4f).toInt()
-                                if (quarter != lastQuarter) {
-                                    lastQuarter = quarter
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                }
-                            },
-                        )
-                    }
                     .liquidDrift(
                         phase = 20,
                         limits = DriftLimits(
@@ -330,7 +265,6 @@ private fun ClockFace(
                     notificationAccessGranted = notificationAccessGranted,
                     palette = palette,
                     size = dotSize,
-                    seekPreviewFraction = seekPreview,
                     onOpenNotificationAccess = onOpenNotificationAccess,
                     onTogglePlayback = onTogglePlayback,
                 )
@@ -405,14 +339,6 @@ private fun ArtworkDot(
 ) {
     val density = LocalDensity.current
     val description = title ?: stringResource(R.string.no_album_art)
-    val targetPx = with(density) { size.toPx() }
-    val needsSoftFocus = artwork != null &&
-        ArtworkQuality.needsSoftFocus(artwork.width, artwork.height, targetPx)
-    val softFocus = if (needsSoftFocus && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        Modifier.blur(9.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
-    } else {
-        Modifier
-    }
 
     Box(
         modifier = Modifier
@@ -429,7 +355,6 @@ private fun ArtworkDot(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxSize()
-                    .then(softFocus)
                     .featheredCircle(),
             )
         } else {
@@ -457,7 +382,6 @@ private fun PlaybackDot(
     notificationAccessGranted: Boolean,
     palette: ClockPalette,
     size: Dp,
-    seekPreviewFraction: Float?,
     onOpenNotificationAccess: () -> Unit,
     onTogglePlayback: () -> Unit,
 ) {
@@ -473,131 +397,31 @@ private fun PlaybackDot(
         animationSpec = tween(700),
         label = "control-color",
     )
-    var nowElapsed by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
-    LaunchedEffect(mediaState.isPlaying, mediaState.durationMs) {
-        nowElapsed = SystemClock.elapsedRealtime()
-        while (mediaState.isPlaying) {
-            delay(1_000L)
-            nowElapsed = SystemClock.elapsedRealtime()
-        }
-    }
-    val targetProgress = if (mediaState.durationMs > 0L) {
-        mediaState.progressAt(nowElapsed)
-    } else {
-        0f
-    }
-    val animatedProgress by animateFloatAsState(
-        targetValue = targetProgress,
-        animationSpec = tween(900, easing = LinearEasing),
-        label = "playback-progress",
-    )
-    val displayedProgress = (seekPreviewFraction ?: animatedProgress).coerceIn(0f, 1f)
-
     Box(
         modifier = Modifier
-            .size(size + 16.dp)
-            .aspectRatio(1f),
+            .size(size)
+            .aspectRatio(1f)
+            .alpha(if (enabled) 1f else 0.38f)
+            .clip(CircleShape)
+            .background(background)
+            .clickable(
+                enabled = enabled,
+                onClickLabel = actionLabel,
+                role = Role.Button,
+                onClick = if (notificationAccessGranted) {
+                    onTogglePlayback
+                } else {
+                    onOpenNotificationAccess
+                },
+            )
+            .semantics { contentDescription = actionLabel },
         contentAlignment = Alignment.Center,
     ) {
-        PlaybackProgressLobe(
-            progress = displayedProgress,
-            color = background,
-            breathing = playing,
-            emphasized = seekPreviewFraction != null,
-            modifier = Modifier.fillMaxSize(),
+        PlaybackGlyph(
+            playing = playing,
+            color = palette.background,
+            modifier = Modifier.size(size * 0.38f),
         )
-        Box(
-            modifier = Modifier
-                .size(size)
-                .aspectRatio(1f)
-                .alpha(if (enabled) 1f else 0.38f)
-                .clip(CircleShape)
-                .background(background)
-                .clickable(
-                    enabled = enabled,
-                    onClickLabel = actionLabel,
-                    role = Role.Button,
-                    onClick = if (notificationAccessGranted) {
-                        onTogglePlayback
-                    } else {
-                        onOpenNotificationAccess
-                    },
-                )
-                .semantics { contentDescription = actionLabel },
-            contentAlignment = Alignment.Center,
-        ) {
-            PlaybackGlyph(
-                playing = playing,
-                color = palette.background,
-                modifier = Modifier.size(size * 0.38f),
-            )
-        }
-    }
-}
-
-/**
- * The lobe is the same solid accent material as the playback button, sharing
- * its center and silhouette. It grows clockwise from 12 o'clock with a wavy
- * outer edge tinted by no second color, so it reads as a bulge of the button
- * rather than a separate progress ring.
- */
-@Composable
-private fun PlaybackProgressLobe(
-    progress: Float,
-    color: Color,
-    breathing: Boolean,
-    emphasized: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    val transition = rememberInfiniteTransition(label = "playback-lobe")
-    val animatedPhase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2f * PI).toFloat(),
-        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
-            tween(7_000, easing = LinearEasing),
-            androidx.compose.animation.core.RepeatMode.Restart,
-        ),
-        label = "playback-lobe-phase",
-    )
-    val phase = if (breathing) animatedPhase else 0f
-
-    Canvas(modifier = modifier) {
-        val fraction = progress.coerceIn(0f, 0.96f)
-        if (fraction < 0.003f) return@Canvas
-        val wavePaddingPx = 5.dp.toPx()
-        val radius = size.minDimension / 2f - 8.dp.toPx()
-        val center = Offset(size.width / 2f, size.height / 2f)
-        val startAngle = -PI / 2.0
-        val sweep = 2.0 * PI * fraction
-        val steps = (24f * fraction).roundToInt().coerceAtLeast(8)
-        val amplitude = wavePaddingPx * if (emphasized) 1.45f else 1f
-        val innerRadius = radius - 2.dp.toPx()
-
-        fun point(angle: Double, r: Float) = Offset(
-            x = center.x + (r * cos(angle)).toFloat(),
-            y = center.y + (r * sin(angle)).toFloat(),
-        )
-
-        val path = Path()
-        path.moveTo(point(startAngle, innerRadius).x, point(startAngle, innerRadius).y)
-        for (index in 0..steps) {
-            val t = index.toFloat() / steps
-            val angle = startAngle + sweep * t
-            val taper = sin(PI * t).toFloat().coerceIn(0f, 1f)
-            val wobble = 1f +
-                0.18f * sin(3.0 * angle + phase).toFloat() +
-                0.07f * sin(7.0 * angle - phase * 1.7f).toFloat()
-            val outer = radius + amplitude * taper * (0.55f + 0.45f * wobble)
-            val p = point(angle, outer)
-            path.lineTo(p.x, p.y)
-        }
-        for (index in steps downTo 0) {
-            val angle = startAngle + sweep * (index.toFloat() / steps)
-            val p = point(angle, innerRadius)
-            path.lineTo(p.x, p.y)
-        }
-        path.close()
-        drawPath(path, color)
     }
 }
 
@@ -773,7 +597,6 @@ private fun LandscapeClockPreview() {
             onOpenNotificationAccess = {},
             onNextPalette = {},
             onTogglePlayback = {},
-            onSeekToFraction = {},
         )
     }
 }
