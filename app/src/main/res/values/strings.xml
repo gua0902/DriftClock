@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">浮時</string>
+    <string name="notification_service_label">浮時音樂連線</string>
+    <string name="notification_service_description">讓浮時顯示目前音樂封面並控制播放或暫停。</string>
+    <string name="notification_access_title">連結你的音樂</string>
+    <string name="notification_access_message">開啟通知存取後，即可擷取音樂封面、播放狀態與控制。浮時不會儲存或上傳通知內容。</string>
+    <string name="enable_notification_access">開啟通知存取</string>
+    <string name="notification_settings_unavailable">這台裝置無法開啟通知存取設定</string>
+    <string name="album_art">目前音樂封面</string>
+    <string name="no_album_art">尚無音樂封面</string>
+    <string name="play">播放</string>
+    <string name="pause">暫停</string>
+    <string name="music_unavailable">開始播放音樂後，封面與控制會顯示在這裡</string>
+    <string name="change_palette">切換配色</string>
+    <string name="palette_label">目前配色</string>
+    <string name="dismiss_controls">隱藏控制選項</string>
+    <string name="next_palette">下一種配色</string>
+    <string name="clock_preview">時鐘預覽</string>
+</resources>
