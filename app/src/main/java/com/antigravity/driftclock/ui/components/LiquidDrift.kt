@@ -42,6 +42,7 @@ data class DriftLimits(
 fun Modifier.liquidDrift(
     phase: Int,
     limits: DriftLimits = DriftLimits(),
+    uniformScale: Boolean = false,
 ): Modifier {
     val context = LocalContext.current
     val motionEnabled = remember {
@@ -111,7 +112,8 @@ fun Modifier.liquidDrift(
         translationX = horizontalWave * horizontalPx
         translationY = verticalWave * verticalPx
         rotationZ = rotationWave * limits.rotationDegrees
-        scaleX = 1f + breathingWave * limits.scaleAmount
-        scaleY = 1f - breathingWave * limits.scaleAmount * 0.72f
+        val uniform = 1f + breathingWave * limits.scaleAmount
+        scaleX = uniform
+        scaleY = if (uniformScale) uniform else 1f - breathingWave * limits.scaleAmount * 0.72f
     }
 }

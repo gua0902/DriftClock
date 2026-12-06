@@ -11,11 +11,14 @@ import android.media.session.MediaController
 import android.media.session.MediaSession
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
+import java.util.concurrent.Executors
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -24,12 +27,17 @@ class MusicNotificationListener : NotificationListenerService(),
     MediaSessionManager.OnActiveSessionsChangedListener {
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val artworkExecutor = Executors.newSingleThreadExecutor()
     private val listenerComponent by lazy {
         ComponentName(this, MusicNotificationListener::class.java)
     }
     private var sessionManager: MediaSessionManager? = null
     private var listeningForSessions = false
     private var currentController: MediaController? = null
+    private var artworkCacheKey: String? = null
+    private var bestArtwork: Bitmap? = null
+    private var requestedArtworkKey: String? = null
+    private var artworkLoadId = 0
 
     private val controllerCallback = object : MediaController.Callback() {
         override fun onPlaybackStateChanged(state: PlaybackState?) {
@@ -84,6 +92,7 @@ class MusicNotificationListener : NotificationListenerService(),
 
     override fun onDestroy() {
         stopListening()
+        artworkExecutor.shutdownNow()
         attachController(null)
         MediaStateRepository.clear()
         super.onDestroy()
@@ -143,6 +152,10 @@ class MusicNotificationListener : NotificationListenerService(),
             }
         }
         currentController = next
+        artworkCacheKey = null
+        bestArtwork = null
+        requestedArtworkKey = null
+        artworkLoadId++
         if (next != null) {
             try {
                 next.registerCallback(controllerCallback, mainHandler)
@@ -163,13 +176,51 @@ class MusicNotificationListener : NotificationListenerService(),
             val playback = controller.playbackState
             val metadata = controller.metadata
             val mediaNotification = findMediaNotification(controller)
-            val artwork = notificationArtwork(mediaNotification)
-                ?: metadataArtwork(metadata)
+            val syncArtwork = buildList {
+                addAll(metadataArtworks(metadata))
+                notificationArtwork(mediaNotification)?.let(::add)
+            }.maxByOrNull { it.width * it.height }
+            val artworkUris = buildList {
+                metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI)
+                    ?.takeIf(::isLocalArtworkUri)?.let(::add)
+                metadata?.getString(MediaMetadata.METADATA_KEY_ART_URI)
+                    ?.takeIf(::isLocalArtworkUri)?.let(::add)
+            }.distinct()
+            val artKey = buildString {
+                append(controller.sessionToken)
+                append('|')
+                append(metadata?.getString(MediaMetadata.METADATA_KEY_TITLE))
+                append('|')
+                append(metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM))
+                append('|')
+                append(artworkUris.joinToString(","))
+            }
+            if (artworkCacheKey != artKey) {
+                artworkCacheKey = artKey
+                bestArtwork = null
+                requestedArtworkKey = null
+                artworkLoadId++
+            }
+            if (syncArtwork != null &&
+                (bestArtwork == null ||
+                    syncArtwork.width * syncArtwork.height >
+                    bestArtwork!!.width * bestArtwork!!.height)
+            ) {
+                bestArtwork = syncArtwork
+            }
+            val artwork = bestArtwork
             val title = metadata?.getText(MediaMetadata.METADATA_KEY_TITLE)?.toString()
                 ?: mediaNotification?.extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()
             val artist = metadata?.getText(MediaMetadata.METADATA_KEY_ARTIST)?.toString()
                 ?: metadata?.getText(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)?.toString()
                 ?: mediaNotification?.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()
+            val duration = metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION)
+                ?.takeIf { it > 0L } ?: 0L
+            val actions = playback?.actions ?: 0L
+            val canSeek = duration > 0L && actions and PlaybackState.ACTION_SEEK_TO != 0L
+            val position = playback?.position?.coerceIn(0L, duration) ?: 0L
+            val positionUpdatedAt = playback?.lastPositionUpdateTime
+                ?.takeIf { it > 0L } ?: SystemClock.elapsedRealtime()
 
             MediaStateRepository.publish(
                 MediaUiState(
@@ -178,11 +229,48 @@ class MusicNotificationListener : NotificationListenerService(),
                     title = title?.takeIf { it.isNotBlank() },
                     artist = artist?.takeIf { it.isNotBlank() },
                     artwork = artwork,
+                    artworkWidth = artwork?.width ?: 0,
+                    artworkHeight = artwork?.height ?: 0,
+                    durationMs = duration,
+                    positionMs = position,
+                    positionUpdatedAtElapsedMs = positionUpdatedAt,
+                    playbackSpeed = playback?.playbackSpeed ?: 1f,
+                    canSeek = canSeek,
                 ),
                 controller.transportControls,
             )
+            requestHighResolutionArtwork(controller, artKey, artworkUris)
         } catch (error: RuntimeException) {
             Log.w("DriftClockMedia", "Could not publish media state", error)
+        }
+    }
+
+    private fun requestHighResolutionArtwork(
+        controller: MediaController,
+        artKey: String,
+        uris: List<String>,
+    ) {
+        if (uris.isEmpty() || requestedArtworkKey == artKey) return
+        requestedArtworkKey = artKey
+        val requestId = ++artworkLoadId
+        val token = controller.sessionToken
+        artworkExecutor.execute {
+            val loaded = ArtworkLoader.loadBest(this, uris) ?: return@execute
+            mainHandler.post {
+                if (requestId != artworkLoadId ||
+                    currentController?.sessionToken != token ||
+                    artworkCacheKey != artKey
+                ) {
+                    return@post
+                }
+                val previous = bestArtwork
+                if (previous == null ||
+                    loaded.width * loaded.height > previous.width * previous.height
+                ) {
+                    bestArtwork = loaded
+                }
+                MediaStateRepository.updateArtwork(bestArtwork ?: loaded)
+            }
         }
     }
 
@@ -224,16 +312,17 @@ class MusicNotificationListener : NotificationListenerService(),
             null
         }
 
-    private fun metadataArtwork(metadata: MediaMetadata?): Bitmap? {
-        metadata ?: return null
+    private fun metadataArtworks(metadata: MediaMetadata?): List<Bitmap> {
+        metadata ?: return emptyList()
+        val artworks = mutableListOf<Bitmap>()
         for (key in ARTWORK_METADATA_KEYS) {
             try {
-                metadata.getBitmap(key)?.let { return it }
+                metadata.getBitmap(key)?.let { artworks += it }
             } catch (error: RuntimeException) {
                 Log.w("DriftClockMedia", "Unexpected media artwork format", error)
             }
         }
-        return null
+        return artworks
     }
 
     private fun drawableToBitmap(drawable: Drawable?): Bitmap? {
@@ -257,7 +346,7 @@ class MusicNotificationListener : NotificationListenerService(),
     }
 
     private companion object {
-        const val MAX_ART_SIZE = 512
+        const val MAX_ART_SIZE = 1024
         const val FALLBACK_ART_SIZE = 256
         val ARTWORK_METADATA_KEYS = arrayOf(
             MediaMetadata.METADATA_KEY_ALBUM_ART,
@@ -279,6 +368,11 @@ class MusicNotificationListener : NotificationListenerService(),
             else -> 0
         }
     }
+}
+
+private fun isLocalArtworkUri(raw: String): Boolean {
+    val scheme = Uri.parse(raw).scheme
+    return scheme == "content" || scheme == "file"
 }
 
 @Suppress("DEPRECATION")
