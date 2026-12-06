@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.os.SystemClock
 import android.text.format.DateFormat
 import android.view.HapticFeedbackConstants
+import android.view.ViewConfiguration
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
@@ -20,7 +21,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,6 +32,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -52,6 +55,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -70,12 +74,14 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -103,6 +109,7 @@ import com.antigravity.driftclock.ui.theme.ClockPalettes
 import com.antigravity.driftclock.ui.theme.DriftClockTheme
 import kotlinx.coroutines.delay
 import kotlin.math.abs
+import kotlin.math.hypot
 
 @Composable
 fun DriftClockScreen(
@@ -122,7 +129,16 @@ fun DriftClockScreen(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
     val use24Hour = remember(context) { DateFormat.is24HourFormat(context) }
+    val cameraShift = with(density) {
+        ClockLayout.cameraShiftPx(
+            leftCutoutPx = WindowInsets.displayCutout.getLeft(density, layoutDirection),
+            rightCutoutPx = WindowInsets.displayCutout.getRight(density, layoutDirection),
+            maxShiftPx = 20.dp.toPx(),
+        ).toDp()
+    }
     var time by remember { mutableStateOf(ClockFormatter.now(use24Hour)) }
     var controlsVisible by rememberSaveable {
         mutableStateOf(!notificationAccessGranted)
@@ -174,6 +190,7 @@ fun DriftClockScreen(
                 onTogglePomodoro = onTogglePomodoro,
                 onResetPomodoro = onResetPomodoro,
                 onShowControls = { controlsVisible = true },
+                cameraShift = cameraShift,
                 modifier = Modifier
                     .align(Alignment.Center)
                     .fillMaxSize()
@@ -242,6 +259,7 @@ private fun ClockFace(
     onTogglePomodoro: () -> Unit,
     onResetPomodoro: () -> Unit,
     onShowControls: () -> Unit,
+    cameraShift: Dp,
     modifier: Modifier = Modifier,
 ) {
     BoxWithConstraints(modifier = modifier, contentAlignment = Alignment.Center) {
@@ -259,6 +277,7 @@ private fun ClockFace(
         val centerHeight = with(density) { metrics.centerHeightPx.toDp() }
 
         Row(
+            modifier = Modifier.offset(x = cameraShift),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -274,7 +293,7 @@ private fun ClockFace(
             Spacer(Modifier.width(spacing))
             Column(
                 modifier = Modifier
-                    .width(dotSize + 4.dp)
+                    .width(dotSize + 2.dp)
                     .height(centerHeight)
                     .liquidDrift(
                         phase = 20,
@@ -389,10 +408,16 @@ private fun ArtworkDot(
 ) {
     val density = LocalDensity.current
     val view = LocalView.current
+    val context = LocalContext.current
     val description = title ?: stringResource(R.string.no_album_art)
+    val showControlsLabel = stringResource(R.string.show_controls)
     val openPlayerLabel = stringResource(R.string.open_player)
     val previousLabel = stringResource(R.string.previous_track)
     val nextLabel = stringResource(R.string.next_track)
+    val currentShowControls by rememberUpdatedState(onShowControls)
+    val currentOpenPlayer by rememberUpdatedState(onOpenPlayer)
+    val currentSkipNext by rememberUpdatedState(onSkipNext)
+    val currentSkipPrevious by rememberUpdatedState(onSkipPrevious)
     val sizePx = with(density) { size.toPx() }
     val thresholdPx = sizePx * 0.4f
     var dragX by remember { mutableStateOf(0f) }
@@ -400,13 +425,11 @@ private fun ArtworkDot(
     var dragging by remember { mutableStateOf(false) }
     var armed by remember { mutableStateOf(false) }
     var lastSkipAt by remember { mutableStateOf(0L) }
-    val canSwipe = canSkipNext || canSkipPrevious
     val elastic by animateFloatAsState(
         targetValue = if (dragging) (dragX * 0.16f).coerceIn(-8f, 8f) else 0f,
         animationSpec = spring(dampingRatio = 0.58f, stiffness = 260f),
         label = "artwork-elastic",
     )
-    val interactionSource = remember { MutableInteractionSource() }
 
     Box(
         modifier = Modifier
@@ -418,63 +441,96 @@ private fun ArtworkDot(
                 scaleX = breathing
                 scaleY = breathing
             }
-            .combinedClickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onShowControls,
-                onDoubleClick = onOpenPlayer,
-            )
-            .pointerInput(canSkipNext, canSkipPrevious, thresholdPx) {
-                if (!canSwipe) return@pointerInput
-                detectDragGestures(
-                    onDragStart = {
-                        dragging = true
-                        armed = false
-                        dragX = 0f
-                        dragY = 0f
-                    },
-                    onDragCancel = {
-                        dragging = false
-                        armed = false
-                        dragX = 0f
-                        dragY = 0f
-                    },
-                    onDragEnd = {
+            .pointerInput(canSkipNext, canSkipPrevious, sizePx, thresholdPx) {
+                val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+                val doubleTapTimeout = ViewConfiguration.getDoubleTapTimeout().toLong()
+                var lastTapUpTime = 0L
+                var lastTapPosition = Offset.Zero
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    val start = down.position
+                    var totalX = 0f
+                    var totalY = 0f
+                    var isDragging = false
+                    var pressed = true
+                    while (pressed) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        totalX = change.position.x - start.x
+                        totalY = change.position.y - start.y
+                        if (canSkipNext || canSkipPrevious) {
+                            if (!isDragging && hypot(totalX, totalY) > touchSlop) {
+                                isDragging = true
+                                dragging = true
+                                armed = false
+                                dragX = 0f
+                                dragY = 0f
+                            }
+                            if (isDragging) {
+                                change.consume()
+                                dragX = totalX.coerceIn(
+                                    -thresholdPx * 1.4f,
+                                    thresholdPx * 1.4f,
+                                )
+                                dragY = totalY
+                                val direction = ArtworkSwipe.direction(dragX, dragY, sizePx)
+                                val directionCanSkip = when (direction) {
+                                    SwipeDirection.NEXT -> canSkipNext
+                                    SwipeDirection.PREVIOUS -> canSkipPrevious
+                                    null -> false
+                                }
+                                if (!armed && directionCanSkip) {
+                                    armed = true
+                                    view.performHapticFeedback(
+                                        HapticFeedbackConstants.CLOCK_TICK,
+                                    )
+                                }
+                            }
+                        }
+                        if (!change.pressed) {
+                            change.consume()
+                            pressed = false
+                        }
+                    }
+
+                    if (isDragging) {
                         val swipe = ArtworkSwipe.direction(dragX, dragY, sizePx)
                         val triggered = armed
                         dragging = false
                         armed = false
                         dragX = 0f
                         dragY = 0f
+                        lastTapUpTime = 0L
                         val now = SystemClock.elapsedRealtime()
                         if (triggered && swipe != null && now - lastSkipAt > 600L) {
                             lastSkipAt = now
                             when (swipe) {
-                                SwipeDirection.NEXT -> onSkipNext()
-                                SwipeDirection.PREVIOUS -> onSkipPrevious()
+                                SwipeDirection.NEXT -> currentSkipNext()
+                                SwipeDirection.PREVIOUS -> currentSkipPrevious()
                             }
                         }
-                    },
-                    onDrag = { change, amount ->
-                        change.consume()
-                        dragX = (dragX + amount.x)
-                            .coerceIn(-thresholdPx * 1.4f, thresholdPx * 1.4f)
-                        dragY += amount.y
-                        val direction = ArtworkSwipe.direction(dragX, dragY, sizePx)
-                        val directionCanSkip = when (direction) {
-                            SwipeDirection.NEXT -> canSkipNext
-                            SwipeDirection.PREVIOUS -> canSkipPrevious
-                            null -> false
+                    } else if (hypot(totalX, totalY) <= touchSlop) {
+                        val upTime = SystemClock.uptimeMillis()
+                        val isDoubleTap = upTime - lastTapUpTime <= doubleTapTimeout &&
+                            (start - lastTapPosition).getDistance() <= touchSlop * 2f
+                        if (isDoubleTap) {
+                            lastTapUpTime = 0L
+                            currentOpenPlayer()
+                        } else {
+                            lastTapUpTime = upTime
+                            lastTapPosition = start
+                            currentShowControls()
                         }
-                        if (!armed && directionCanSkip) {
-                            armed = true
-                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                        }
-                    },
-                )
+                    }
+                }
             }
             .semantics {
                 contentDescription = description
+                onClick(label = showControlsLabel) {
+                    onShowControls()
+                    true
+                }
                 customActions = listOf(
                     CustomAccessibilityAction(label = openPlayerLabel) {
                         onOpenPlayer()

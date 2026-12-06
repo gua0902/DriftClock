@@ -2,6 +2,7 @@ package com.antigravity.driftclock
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
@@ -92,7 +93,9 @@ class MainActivity : ComponentActivity() {
                         preferences.lockedTrackKey = mediaState.trackKey
                     },
                     onTogglePlayback = MediaStateRepository::togglePlayback,
-                    onOpenPlayer = MediaStateRepository::openSessionActivity,
+                    onOpenPlayer = {
+                        MediaStateRepository.openSessionActivity(this)
+                    },
                     onSkipNext = MediaStateRepository::skipToNext,
                     onSkipPrevious = MediaStateRepository::skipToPrevious,
                     pomodoroState = pomodoroState,
@@ -132,6 +135,12 @@ class MainActivity : ComponentActivity() {
     private fun configureWindow() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
         hideSystemBars()
     }
 

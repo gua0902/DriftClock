@@ -17,16 +17,31 @@ data class ClockLayoutMetrics(
 }
 
 object ClockLayout {
-    const val WIDTH_FACTOR = 0.39f
-    const val HEIGHT_FACTOR = 0.84f
-    const val PAIR_WIDTH_EM = 1.09f
+    const val WIDTH_FACTOR = 0.42f
+    const val HEIGHT_FACTOR = 0.92f
+    const val PAIR_WIDTH_EM = 1.04f
     const val DIGIT_HEIGHT_EM = 1.04f
-    const val DOT_DIAMETER_EM = 0.30f
-    const val SPACING_EM = 0.01f
-    const val CENTER_GAP_EM = 0.22f
+    const val DOT_DIAMETER_EM = 0.20f
+    const val SPACING_EM = 0.007f
+    const val CENTER_GAP_EM = 0.17f
 
     /** Center-to-center spacing inside a two-digit pair; 0.66em glyphs overlap. */
-    const val DIGIT_CENTER_SPACING_EM = 0.42f
+    const val DIGIT_CENTER_SPACING_EM = 0.37f
+
+    /**
+     * Align the clock optically with the front camera cutout. The safe-drawing
+     * area already shifts the clock away from a side cutout, so this small
+     * correction moves the whole clock back toward the camera.
+     */
+    fun cameraShiftPx(
+        leftCutoutPx: Int,
+        rightCutoutPx: Int,
+        maxShiftPx: Float,
+    ): Float = when {
+        leftCutoutPx > rightCutoutPx -> -maxShiftPx
+        rightCutoutPx > leftCutoutPx -> maxShiftPx
+        else -> 0f
+    }
 
     fun forViewport(widthPx: Float, heightPx: Float): ClockLayoutMetrics {
         // During the first measure pass a viewport can briefly be zero-sized.

@@ -17,9 +17,9 @@ import kotlin.math.roundToInt
  */
 object ArtworkLoader {
     private const val TAG = "DriftClockArtwork"
-    private const val DEFAULT_MAX_PX = 1024
+    private const val DEFAULT_MAX_PX = 768
 
-    private val cache = object : LruCache<String, Bitmap>(24 * 1024) {
+    private val cache = object : LruCache<String, Bitmap>(16 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int =
             (value.byteCount / 1024).coerceAtLeast(1)
     }

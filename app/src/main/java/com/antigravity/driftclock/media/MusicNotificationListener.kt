@@ -43,6 +43,7 @@ class MusicNotificationListener : NotificationListenerService(),
     private var processedDominantColor: Int? = null
     private var processingRaw: Bitmap? = null
     private var artworkProcessVersion = 0
+    private var refreshScheduled = false
 
     private val controllerCallback = object : MediaController.Callback() {
         override fun onPlaybackStateChanged(state: PlaybackState?) {
@@ -97,6 +98,7 @@ class MusicNotificationListener : NotificationListenerService(),
 
     override fun onDestroy() {
         stopListening()
+        mainHandler.removeCallbacksAndMessages(null)
         artworkExecutor.shutdownNow()
         attachController(null)
         MediaStateRepository.clear()
@@ -104,22 +106,46 @@ class MusicNotificationListener : NotificationListenerService(),
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
-        if (!sbn.notification.hasMediaSession()) return
-        mainHandler.post { refreshActiveSessions() }
+        try {
+            if (!sbn.notification.hasMediaSession()) return
+        } catch (error: RuntimeException) {
+            Log.w("DriftClockMedia", "Could not inspect a posted notification", error)
+            return
+        }
+        mainHandler.post {
+            if (refreshScheduled) return@post
+            refreshScheduled = true
+            mainHandler.postDelayed({
+                refreshScheduled = false
+                refreshActiveSessions()
+            }, 180L)
+        }
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
-        if (sbn.packageName != currentController?.packageName) return
+        try {
+            if (sbn.packageName != currentController?.packageName) return
+        } catch (error: RuntimeException) {
+            Log.w("DriftClockMedia", "Could not inspect a removed notification", error)
+            return
+        }
         mainHandler.post { publishCurrentController() }
     }
 
     override fun onActiveSessionsChanged(controllers: MutableList<MediaController>?) {
-        val next = controllers.orEmpty().maxWithOrNull(
-            compareBy<MediaController> { playbackPriority(it.playbackState) }
-                .thenBy { it.playbackState?.lastPositionUpdateTime ?: 0L },
-        )
-        attachController(next)
-        publishCurrentController()
+        try {
+            val next = controllers.orEmpty().maxWithOrNull(
+                compareBy<MediaController> { playbackPriority(it.playbackState) }
+                    .thenBy { it.playbackState?.lastPositionUpdateTime ?: 0L },
+            )
+            attachController(next)
+            publishCurrentController()
+        } catch (error: RuntimeException) {
+            Log.w("DriftClockMedia", "Could not handle changed media sessions", error)
+        } catch (error: OutOfMemoryError) {
+            Log.w("DriftClockMedia", "Media session update exhausted memory", error)
+            MediaStateRepository.clear()
+        }
     }
 
     private fun refreshActiveSessions() {
@@ -412,15 +438,27 @@ class MusicNotificationListener : NotificationListenerService(),
     }
 
     private fun normalizeArtwork(bitmap: Bitmap): Bitmap? {
-        if (bitmap.width <= MAX_ART_SIZE && bitmap.height <= MAX_ART_SIZE) return bitmap
+        if (bitmap.isRecycled) return null
         return try {
+            // Spotify may hand out hardware bitmaps. Convert before the image is
+            // put in Compose or handed to a software Canvas.
+            val software = if (bitmap.config == Bitmap.Config.HARDWARE) {
+                bitmap.copy(Bitmap.Config.ARGB_8888, false)
+            } else {
+                bitmap
+            } ?: return null
+            if (software.width <= MAX_ART_SIZE && software.height <= MAX_ART_SIZE) {
+                return software
+            }
             val scale = min(
-                MAX_ART_SIZE.toFloat() / bitmap.width,
-                MAX_ART_SIZE.toFloat() / bitmap.height,
+                MAX_ART_SIZE.toFloat() / software.width,
+                MAX_ART_SIZE.toFloat() / software.height,
             )
-            val width = (bitmap.width * scale).roundToInt().coerceAtLeast(1)
-            val height = (bitmap.height * scale).roundToInt().coerceAtLeast(1)
-            Bitmap.createScaledBitmap(bitmap, width, height, true)
+            val width = (software.width * scale).roundToInt().coerceAtLeast(1)
+            val height = (software.height * scale).roundToInt().coerceAtLeast(1)
+            val scaled = Bitmap.createScaledBitmap(software, width, height, true)
+            if (scaled !== software && software !== bitmap) software.recycle()
+            scaled
         } catch (error: OutOfMemoryError) {
             Log.w("DriftClockMedia", "Album artwork was too large to normalize", error)
             null
@@ -451,7 +489,7 @@ class MusicNotificationListener : NotificationListenerService(),
     }
 
     private companion object {
-        const val MAX_ART_SIZE = 1024
+        const val MAX_ART_SIZE = 768
         const val FALLBACK_ART_SIZE = 256
         val ARTWORK_METADATA_KEYS = arrayOf(
             MediaMetadata.METADATA_KEY_ALBUM_ART,

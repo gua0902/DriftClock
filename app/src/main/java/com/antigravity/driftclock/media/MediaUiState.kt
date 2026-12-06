@@ -1,5 +1,7 @@
 package com.antigravity.driftclock.media
 
+import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.media.session.MediaController
 import android.util.Log
@@ -80,13 +82,26 @@ object MediaStateRepository {
         }
     }
 
-    fun openSessionActivity(): Boolean {
+    fun openSessionActivity(context: Context): Boolean {
+        val activeController = controller ?: return false
+        try {
+            val sessionIntent = activeController.sessionActivity
+            if (sessionIntent != null) {
+                sessionIntent.send()
+                return true
+            }
+        } catch (error: Exception) {
+            Log.w("DriftClockMedia", "Could not open the session activity", error)
+        }
         return try {
-            val pendingIntent = controller?.sessionActivity ?: return false
-            pendingIntent.send()
+            val launchIntent = context.packageManager
+                .getLaunchIntentForPackage(activeController.packageName)
+                ?: return false
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(launchIntent)
             true
         } catch (error: Exception) {
-            Log.w("DriftClockMedia", "Could not open the source media app", error)
+            Log.w("DriftClockMedia", "Could not launch the source media app", error)
             false
         }
     }

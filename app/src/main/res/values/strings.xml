@@ -17,6 +17,7 @@
     <string name="dismiss_controls">隱藏控制選項</string>
     <string name="next_palette">下一種配色</string>
     <string name="clock_preview">時鐘預覽</string>
+    <string name="show_controls">顯示控制選項</string>
     <string name="open_player">開啟播放器</string>
     <string name="previous_track">上一首</string>
     <string name="next_track">下一首</string>

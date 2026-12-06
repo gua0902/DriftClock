@@ -20,10 +20,11 @@ data class ProcessedArtwork(
  * time, and also makes cross-fades start from an already-feathered image.
  */
 object ArtworkProcessor {
-    const val DEFAULT_SIZE = 768
+    const val DEFAULT_SIZE = 640
     private const val FEATHER_START = 0.72f
 
     fun process(source: Bitmap, outputSize: Int = DEFAULT_SIZE): ProcessedArtwork {
+        require(!source.isRecycled) { "Album artwork was already recycled" }
         val square = centerCrop(source, outputSize)
         val sample = Bitmap.createScaledBitmap(square, 48, 48, true)
         val samplePixels = IntArray(48 * 48)
@@ -54,21 +55,33 @@ object ArtworkProcessor {
     }
 
     private fun centerCrop(source: Bitmap, requestedSize: Int): Bitmap {
-        val sourceSide = min(source.width, source.height).coerceAtLeast(1)
-        val outputSide = min(requestedSize, sourceSide).coerceAtLeast(64)
-        val left = (source.width - sourceSide) / 2
-        val top = (source.height - sourceSide) / 2
-        val output = Bitmap.createBitmap(outputSide, outputSide, Bitmap.Config.ARGB_8888)
-        output.setHasAlpha(true)
-        val canvas = Canvas(output)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        canvas.drawBitmap(
-            source,
-            Rect(left, top, left + sourceSide, top + sourceSide),
-            Rect(0, 0, outputSide, outputSide),
-            paint,
-        )
-        return output
+        // Spotify and some OEM players expose hardware bitmaps through
+        // MediaMetadata. A software Canvas cannot sample those reliably.
+        val input = if (source.config == Bitmap.Config.HARDWARE) {
+            source.copy(Bitmap.Config.ARGB_8888, false)
+                ?: throw IllegalArgumentException("Could not copy hardware artwork")
+        } else {
+            source
+        }
+        try {
+            val sourceSide = min(input.width, input.height).coerceAtLeast(1)
+            val outputSide = min(requestedSize, sourceSide).coerceAtLeast(64)
+            val left = (input.width - sourceSide) / 2
+            val top = (input.height - sourceSide) / 2
+            val output = Bitmap.createBitmap(outputSide, outputSide, Bitmap.Config.ARGB_8888)
+            output.setHasAlpha(true)
+            val canvas = Canvas(output)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            canvas.drawBitmap(
+                input,
+                Rect(left, top, left + sourceSide, top + sourceSide),
+                Rect(0, 0, outputSide, outputSide),
+                paint,
+            )
+            return output
+        } finally {
+            if (input !== source) input.recycle()
+        }
     }
 }
 
