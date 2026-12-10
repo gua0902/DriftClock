@@ -72,4 +72,5 @@ app/src/main/java/com/antigravity/driftclock/
 
 ## 授權
 
+- 程式碼：MIT，見 [LICENSE](LICENSE)
 - 數字字體：[M PLUS Rounded 1c Black](https://fonts.google.com/specimen/M+PLUS+Rounded+1c)，SIL Open Font License 1.1，見 [FONT-LICENSE.txt](FONT-LICENSE.txt)
